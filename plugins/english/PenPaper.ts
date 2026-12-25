@@ -18,7 +18,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.1.0';
+  version = '1.1.1';
   icon = 'src/en/penpaper/icon.png';
 
   cleanCover(src?: string): string | undefined {
@@ -38,15 +38,6 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    const ignoredPaths = [
-      '/',
-      '/about/',
-      '/contact-me/',
-      '/dmca/',
-      '/schedule/',
-      '/sample-page/',
-    ];
-
     const [pagesRes, mediaRes] = await Promise.all([
       fetchApi(`${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link,title,featured_media`),
       fetchApi(`${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url`),
@@ -63,17 +54,20 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
 
     const novels: Plugin.NovelItem[] = [];
     for (const page of pages) {
-      const path = this.novelPath(page.link);
-      if (!path || ignoredPaths.includes(path)) continue;
+      const cover = page.featured_media ? mediaMap.get(page.featured_media) : undefined;
+      if (!cover) continue;
 
-      // Decode HTML entities like &#8217; in WordPress titles
+      const path = this.novelPath(page.link);
+      if (!path) continue;
+
+      // Decode HTML entities like ’ in WordPress titles
       const name = parseHTML(page.title.rendered).text().trim();
       if (!name) continue;
 
       novels.push({
         name,
         path,
-        cover: page.featured_media ? mediaMap.get(page.featured_media) : undefined,
+        cover,
       });
     }
 
