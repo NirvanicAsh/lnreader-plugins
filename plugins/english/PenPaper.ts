@@ -6,7 +6,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.0.9';
+  version = '1.0.10';
   icon = 'src/en/penpaper/icon.png';
 
   coversCache?: Map<string, string>;
@@ -31,10 +31,10 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     try {
       const [pages, media] = await Promise.all([
         fetchApi(
-          `${this.site}wp-json/wp/v2/pages?per_page=100&_fields=id,link`,
+          `${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link`,
         ).then(res => res.json()),
         fetchApi(
-          `${this.site}wp-json/wp/v2/media?per_page=100&_fields=id,post,source_url`,
+          `${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,post,source_url`,
         ).then(res => res.json()),
       ]);
       const pageLinks = new Map(
