@@ -2,18 +2,6 @@ import { Plugin } from '@/types/plugin';
 import { fetchApi } from '@libs/fetch';
 import { load as parseHTML } from 'cheerio';
 
-interface WPPage {
-  id: number;
-  link: string;
-  title: { rendered: string };
-  featured_media?: number;
-}
-
-interface WPMedia {
-  id: number;
-  source_url: string;
-}
-
 class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
@@ -38,37 +26,37 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    const [pagesRes, mediaRes] = await Promise.all([
-      fetchApi(`${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link,title,featured_media`),
-      fetchApi(`${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url`),
-    ]);
+    const res = await fetchApi(
+      `${this.site}/wp-json/wp/v2/pages?per_page=100&_embed=wp:featuredmedia&_fields=id,link,title,_links,_embedded`,
+      {
+        headers: {
+          Accept: 'application/json',
+        },
+      },
+    );
 
-    const pages: WPPage[] = await pagesRes.json();
-    const media: WPMedia[] = await mediaRes.json();
-
-    const mediaMap = new Map<number, string>();
-    for (const item of media) {
-      const cleaned = this.cleanCover(item.source_url);
-      if (cleaned) mediaMap.set(item.id, cleaned);
+    const text = await res.text();
+    if (text.trim().startsWith('<')) {
+      throw new Error(
+        'REST API returned HTML. Open WebView (globe icon) on this plugin to pass Cloudflare/age gate, then refresh.',
+      );
     }
 
+    const pages = JSON.parse(text);
     const novels: Plugin.NovelItem[] = [];
+
     for (const page of pages) {
-      const cover = page.featured_media ? mediaMap.get(page.featured_media) : undefined;
+      const rawCover = page._embedded?.['wp:featuredmedia']?.[0]?.source_url;
+      const cover = this.cleanCover(rawCover);
       if (!cover) continue;
 
       const path = this.novelPath(page.link);
       if (!path) continue;
 
-      // Decode HTML entities like ’ in WordPress titles
-      const name = parseHTML(page.title.rendered).text().trim();
+      const name = parseHTML(page.title?.rendered || '').text().trim();
       if (!name) continue;
 
-      novels.push({
-        name,
-        path,
-        cover,
-      });
+      novels.push({ name, path, cover });
     }
 
     return novels;
