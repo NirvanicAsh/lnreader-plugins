@@ -5,7 +5,7 @@ import { CheerioAPI, load as parseHTML } from 'cheerio';
 class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
-  site = 'https://penandpapertranslations.com/';
+  site = 'https://penandpapertranslations.com';
   version = '1.0.9';
   icon = 'src/en/penpaper/icon.png';
 
@@ -65,9 +65,13 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
 
   parseNovels(loadedCheerio: CheerioAPI): Plugin.NovelItem[] {
     const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
+    const ignored = ['/contact-me/', '/dmca/', '/schedule/'];
+    
     loadedCheerio('header nav ul li ul li a, #modal-1-content ul li ul li a').each((_, element) => {
       const path = this.novelPath(loadedCheerio(element).attr('href'));
-      if (!path) return;
+      if (!path || seen.has(path) || ignored.includes(path)) return;
+      seen.add(path);
       const name =
         loadedCheerio(element).attr('title') ||
         loadedCheerio(element).text().trim();
@@ -90,7 +94,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   async searchNovels(searchTerm: string , pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
-    return (await this.popularNovels()).filter(novel =>
+    return (await this.popularNovels(1)).filter(novel =>
       novel.name.toLowerCase().includes(query),
     );
   }
