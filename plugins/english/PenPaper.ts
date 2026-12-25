@@ -6,7 +6,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.1.1';
+  version = '1.1.2';
   icon = 'src/en/penpaper/icon.png';
 
   cleanCover(src?: string): string | undefined {
@@ -23,57 +23,57 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     return path.startsWith('/') ? path : `/${path}`;
   }
 
-  async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
+    async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    // Try standard WordPress core sitemap first, fallback to Yoast/RankMath page-sitemap.xml
-    let xml = await fetchApi(`${this.site}/wp-sitemap-posts-page-1.xml`).then(
-      res => res.text(),
-    );
-    if (!xml.includes('<urlset')) {
-      xml = await fetchApi(`${this.site}/page-sitemap.xml`).then(res =>
-        res.text(),
-      );
-    }
+    const body = await fetchApi(this.site).then(res => res.text());
+    const $ = parseHTML(body);
 
-    const $ = parseHTML(xml, { xmlMode: true });
+    const ignored = new Set([
+      '/',
+      '/about/',
+      '/contact-me/',
+      '/dmca/',
+      '/schedule/',
+      '/ongoing/',
+      '/completed/',
+      '/dropped/',
+      '/bl/',
+    ]);
+
     const novels: Plugin.NovelItem[] = [];
     const seen = new Set<string>();
 
-    const nonNovelWords = [
-      'about',
-      'contact',
-      'dmca',
-      'schedule',
-      'ongoing',
-      'completed',
-      'dropped',
-      'translations',
-      'sample-page',
-    ];
+    $('a[href]').each((_, el) => {
+      const href = $(el).attr('href');
+      if (!href || !href.startsWith(this.site)) return;
 
-    $('url > loc').each((_, el) => {
-      const path = this.novelPath($(el).text().trim());
-      if (!path || path === '/' || seen.has(path)) return;
+      const path = this.novelPath(href);
+      if (!path || seen.has(path) || ignored.has(path.toLowerCase())) return;
 
-      const cleanSlug = path.replace(/^\/|\/$/g, '');
-      if (!cleanSlug || cleanSlug.includes('/')) return;
-
-      const words = cleanSlug.split('-');
-      // Skip single-word category/info slugs (e.g., /bl/, /ongoing/, /dropped/, /about/)
-      if (words.length < 2) return;
-      // Skip 2-word utility slugs (e.g., /contact-me/, /ongoing-translations/)
-      if (words.length === 2 && words.some(w => nonNovelWords.includes(w))) {
+      // Skip chapter links (/2025/..., /2026/...), categories, tags, pagination, feeds, and wp-content
+      if (
+        /^\/(20\d{2}|category|tag|page|author|feed|wp-content|wp-admin|wp-json)\b/i.test(
+          path,
+        )
+      ) {
         return;
       }
 
-      seen.add(path);
-      const name = words
-        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
+      // Skip hash anchors or query links
+      if (path.includes('#') || path.includes('?')) return;
 
+      const name = $(el).attr('title') || $(el).text().trim();
+      if (!name || name.length < 3) return;
+
+      seen.add(path);
       novels.push({ name, path });
     });
+
+    // If still 0, surface the page title so we can see exactly what fetchApi received
+    if (novels.length === 0) {
+      throw new Error(`0 novels found. Page title: "${$('title').text().trim()}"`);
+    }
 
     return novels;
   }
