@@ -26,38 +26,54 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    const res = await fetchApi(
-      `${this.site}/wp-json/wp/v2/pages?per_page=100&_embed=wp:featuredmedia&_fields=id,link,title,_links,_embedded`,
-      {
-        headers: {
-          Accept: 'application/json',
-        },
-      },
+    // Try standard WordPress core sitemap first, fallback to Yoast/RankMath page-sitemap.xml
+    let xml = await fetchApi(`${this.site}/wp-sitemap-posts-page-1.xml`).then(
+      res => res.text(),
     );
-
-    const text = await res.text();
-    if (text.trim().startsWith('<')) {
-      throw new Error(
-        'REST API returned HTML. Open WebView (globe icon) on this plugin to pass Cloudflare/age gate, then refresh.',
+    if (!xml.includes('<urlset')) {
+      xml = await fetchApi(`${this.site}/page-sitemap.xml`).then(res =>
+        res.text(),
       );
     }
 
-    const pages = JSON.parse(text);
+    const $ = parseHTML(xml, { xmlMode: true });
     const novels: Plugin.NovelItem[] = [];
+    const seen = new Set<string>();
 
-    for (const page of pages) {
-      const rawCover = page._embedded?.['wp:featuredmedia']?.[0]?.source_url;
-      const cover = this.cleanCover(rawCover);
-      if (!cover) continue;
+    const nonNovelWords = [
+      'about',
+      'contact',
+      'dmca',
+      'schedule',
+      'ongoing',
+      'completed',
+      'dropped',
+      'translations',
+      'sample-page',
+    ];
 
-      const path = this.novelPath(page.link);
-      if (!path) continue;
+    $('url > loc').each((_, el) => {
+      const path = this.novelPath($(el).text().trim());
+      if (!path || path === '/' || seen.has(path)) return;
 
-      const name = parseHTML(page.title?.rendered || '').text().trim();
-      if (!name) continue;
+      const cleanSlug = path.replace(/^\/|\/$/g, '');
+      if (!cleanSlug || cleanSlug.includes('/')) return;
 
-      novels.push({ name, path, cover });
-    }
+      const words = cleanSlug.split('-');
+      // Skip single-word category/info slugs (e.g., /bl/, /ongoing/, /dropped/, /about/)
+      if (words.length < 2) return;
+      // Skip 2-word utility slugs (e.g., /contact-me/, /ongoing-translations/)
+      if (words.length === 2 && words.some(w => nonNovelWords.includes(w))) {
+        return;
+      }
+
+      seen.add(path);
+      const name = words
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+
+      novels.push({ name, path });
+    });
 
     return novels;
   }
