@@ -1,15 +1,25 @@
 import { Plugin } from '@/types/plugin';
 import { fetchApi } from '@libs/fetch';
-import { CheerioAPI, load as parseHTML } from 'cheerio';
+import { load as parseHTML } from 'cheerio';
+
+interface WPPage {
+  id: number;
+  link: string;
+  title: { rendered: string };
+  featured_media?: number;
+}
+
+interface WPMedia {
+  id: number;
+  source_url: string;
+}
 
 class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.0.10';
+  version = '1.1.0';
   icon = 'src/en/penpaper/icon.png';
-
-  coversCache?: Map<string, string>;
 
   cleanCover(src?: string): string | undefined {
     if (!src) return undefined;
@@ -25,73 +35,52 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     return path.startsWith('/') ? path : `/${path}`;
   }
 
-  async getNovelCovers(): Promise<Map<string, string>> {
-    if (this.coversCache) return this.coversCache;
-    const covers = new Map<string, string>();
-    try {
-      const [pages, media] = await Promise.all([
-        fetchApi(
-          `${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link`,
-        ).then(res => res.json()),
-        fetchApi(
-          `${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,post,source_url`,
-        ).then(res => res.json()),
-      ]);
-      const pageLinks = new Map(
-        (pages as { id: number; link: string }[]).map(page => [
-          page.id,
-          page.link,
-        ]),
-      );
-      const mediaItems = media as {
-        id: number;
-        post?: number;
-        source_url: string;
-      }[];
-      mediaItems.sort((a, b) => a.id - b.id);
-      for (const item of mediaItems) {
-        const path = item.post
-          ? this.novelPath(pageLinks.get(item.post))
-          : undefined;
-        if (path && !covers.has(path)) covers.set(path, item.source_url);
-      }
-    } catch {
-      this.coversCache = covers;
-      return covers;
-    }
-    this.coversCache = covers;
-    return covers;
-  }
-
-  parseNovels(loadedCheerio: CheerioAPI): Plugin.NovelItem[] {
-    const novels: Plugin.NovelItem[] = [];
-    const seen = new Set<string>();
-    const ignored = ['/contact-me/', '/dmca/', '/schedule/'];
-    
-    loadedCheerio('header nav ul li ul li a, #modal-1-content ul li ul li a').each((_, element) => {
-      const path = this.novelPath(loadedCheerio(element).attr('href'));
-      if (!path || seen.has(path) || ignored.includes(path)) return;
-      seen.add(path);
-      const name =
-        loadedCheerio(element).attr('title') ||
-        loadedCheerio(element).text().trim();
-      novels.push({ name, path });
-    });
-    return novels;
-  }
-
   async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
-
     if (pageNo > 1) return [];
-    
-    const body = await fetchApi(this.site).then(res => res.text());
-    const novels = this.parseNovels(parseHTML(body));
-    const covers = await this.getNovelCovers();
-    for (const novel of novels) novel.cover = covers.get(novel.path);
+
+    const ignoredPaths = [
+      '/',
+      '/about/',
+      '/contact-me/',
+      '/dmca/',
+      '/schedule/',
+      '/sample-page/',
+    ];
+
+    const [pagesRes, mediaRes] = await Promise.all([
+      fetchApi(`${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link,title,featured_media`),
+      fetchApi(`${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url`),
+    ]);
+
+    const pages: WPPage[] = await pagesRes.json();
+    const media: WPMedia[] = await mediaRes.json();
+
+    const mediaMap = new Map<number, string>();
+    for (const item of media) {
+      const cleaned = this.cleanCover(item.source_url);
+      if (cleaned) mediaMap.set(item.id, cleaned);
+    }
+
+    const novels: Plugin.NovelItem[] = [];
+    for (const page of pages) {
+      const path = this.novelPath(page.link);
+      if (!path || ignoredPaths.includes(path)) continue;
+
+      // Decode HTML entities like &#8217; in WordPress titles
+      const name = parseHTML(page.title.rendered).text().trim();
+      if (!name) continue;
+
+      novels.push({
+        name,
+        path,
+        cover: page.featured_media ? mediaMap.get(page.featured_media) : undefined,
+      });
+    }
+
     return novels;
   }
 
-  async searchNovels(searchTerm: string , pageNo: number): Promise<Plugin.NovelItem[]> {
+  async searchNovels(searchTerm: string, pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
     return (await this.popularNovels(1)).filter(novel =>
@@ -106,17 +95,14 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     const novel: Plugin.SourceNovel = {
       path: novelPath,
       name: loadedCheerio('div.wp-block-group h2').first().text().trim(),
+      author: 'Unknown',
     };
 
     novel.cover = this.cleanCover(
       loadedCheerio('figure.wp-block-post-featured-image img').first().attr('src'),
     );
 
-    novel.author = "Unknown";
-
-    const descriptionLabel = loadedCheerio(
-      'div.entry-content p',
-    ).first();
+    const descriptionLabel = loadedCheerio('div.entry-content p').first();
     if (descriptionLabel.length) {
       const summary = descriptionLabel
         .nextUntil('.lcp_catlist')
@@ -150,8 +136,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
       res.text(),
     );
     const loadedCheerio = parseHTML(body);
-    loadedCheerio('.sharedaddy').remove();
-    loadedCheerio('script, style').remove();
+    loadedCheerio('.sharedaddy, script, style').remove();
 
     return loadedCheerio('.entry-content').html() ?? '';
   }
