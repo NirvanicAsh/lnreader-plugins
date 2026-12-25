@@ -76,7 +76,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     return novels;
   }
 
-  async popularNovels(): Promise<Plugin.NovelItem[]> {
+  async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
 
     if (pageNo > 1) return [];
     
@@ -87,7 +87,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     return novels;
   }
 
-  async searchNovels(searchTerm: string): Promise<Plugin.NovelItem[]> {
+  async searchNovels(searchTerm: string , pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
     return (await this.popularNovels()).filter(novel =>
