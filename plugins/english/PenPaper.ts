@@ -21,7 +21,8 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
 
   novelPath(href: string | undefined): string | undefined {
     if (!href) return undefined;
-    return href.replace(this.site, '').replace(/\/+$/, '');
+    const path = href.replace(this.site, '');
+    return path.startsWith('/') ? path : `/${path}`;
   }
 
   async getNovelCovers(): Promise<Map<string, string>> {
@@ -64,7 +65,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
 
   parseNovels(loadedCheerio: CheerioAPI): Plugin.NovelItem[] {
     const novels: Plugin.NovelItem[] = [];
-    loadedCheerio('#modal-1-content > ul > li:nth-child(n+2):nth-child(-n+3) > ul > li a').each((_, element) => {
+    loadedCheerio('header nav ul li ul li a, #modal-1-content ul li ul li a').each((_, element) => {
       const path = this.novelPath(loadedCheerio(element).attr('href'));
       if (!path) return;
       const name =
@@ -76,6 +77,9 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async popularNovels(): Promise<Plugin.NovelItem[]> {
+
+    if (pageNo > 1) return [];
+    
     const body = await fetchApi(this.site).then(res => res.text());
     const novels = this.parseNovels(parseHTML(body));
     const covers = await this.getNovelCovers();
@@ -84,6 +88,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async searchNovels(searchTerm: string): Promise<Plugin.NovelItem[]> {
+    if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
     return (await this.popularNovels()).filter(novel =>
       novel.name.toLowerCase().includes(query),
