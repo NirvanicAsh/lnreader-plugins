@@ -6,13 +6,19 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.1.2';
+  version = '1.1.3';
   icon = 'src/en/penpaper/icon.png';
+
+  headers = {
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Referer: 'https://penandpapertranslations.com',
+  };
 
   cleanCover(src?: string): string | undefined {
     if (!src) return undefined;
     return src
-      .replace('i0.wp.com/', '')
+      .replace('https://wp.com', '')
       .replace(/^http:/, 'https:')
       .split('?')[0];
   }
@@ -23,10 +29,12 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     return path.startsWith('/') ? path : `/${path}`;
   }
 
-    async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
+  async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    const body = await fetchApi(this.site).then(res => res.text());
+    const body = await fetchApi(this.site, { headers: this.headers }).then(res =>
+      res.text(),
+    );
     const $ = parseHTML(body);
 
     const ignored = new Set([
@@ -60,7 +68,6 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
         return;
       }
 
-      // Skip hash anchors or query links
       if (path.includes('#') || path.includes('?')) return;
 
       const name = $(el).attr('title') || $(el).text().trim();
@@ -70,15 +77,19 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
       novels.push({ name, path });
     });
 
-    // If still 0, surface the page title so we can see exactly what fetchApi received
     if (novels.length === 0) {
-      throw new Error(`0 novels found. Page title: "${$('title').text().trim()}"`);
+      throw new Error(
+        `0 novels found (Title: "${$('title').text().trim()}"). Open WebView (globe icon) on this plugin, wait 5 seconds, then pull to refresh.`,
+      );
     }
 
     return novels;
   }
 
-  async searchNovels(searchTerm: string, pageNo: number): Promise<Plugin.NovelItem[]> {
+  async searchNovels(
+    searchTerm: string,
+    pageNo: number,
+  ): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
     return (await this.popularNovels(1)).filter(novel =>
@@ -87,7 +98,9 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
-    const body = await fetchApi(this.site + novelPath).then(res => res.text());
+    const body = await fetchApi(this.site + novelPath, {
+      headers: this.headers,
+    }).then(res => res.text());
     const loadedCheerio = parseHTML(body);
 
     const novel: Plugin.SourceNovel = {
@@ -97,7 +110,9 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     };
 
     novel.cover = this.cleanCover(
-      loadedCheerio('figure.wp-block-post-featured-image img').first().attr('src'),
+      loadedCheerio('figure.wp-block-post-featured-image img')
+        .first()
+        .attr('src'),
     );
 
     const descriptionLabel = loadedCheerio('div.entry-content p').first();
@@ -130,9 +145,9 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async parseChapter(chapterPath: string): Promise<string> {
-    const body = await fetchApi(this.site + chapterPath).then(res =>
-      res.text(),
-    );
+    const body = await fetchApi(this.site + chapterPath, {
+      headers: this.headers,
+    }).then(res => res.text());
     const loadedCheerio = parseHTML(body);
     loadedCheerio('.sharedaddy, script, style').remove();
 
