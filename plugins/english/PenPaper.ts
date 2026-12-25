@@ -2,18 +2,24 @@ import { Plugin } from '@/types/plugin';
 import { fetchApi } from '@libs/fetch';
 import { load as parseHTML } from 'cheerio';
 
+interface WPPage {
+  id: number;
+  link: string;
+  title: { rendered: string };
+  featured_media?: number;
+}
+
+interface WPMedia {
+  id: number;
+  source_url: string;
+}
+
 class PenAndPaperTranslations implements Plugin.PluginBase {
   id = 'penpaper';
   name = 'Pen and Paper Translations';
   site = 'https://penandpapertranslations.com';
-  version = '1.1.3';
+  version = '1.2.0';
   icon = 'src/en/penpaper/icon.png';
-
-  headers = {
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9',
-    Referer: 'https://penandpapertranslations.com',
-  };
 
   cleanCover(src?: string): string | undefined {
     if (!src) return undefined;
@@ -32,64 +38,42 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   async popularNovels(pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
 
-    const body = await fetchApi(this.site, { headers: this.headers }).then(res =>
-      res.text(),
-    );
-    const $ = parseHTML(body);
-
-    const ignored = new Set([
-      '/',
-      '/about/',
-      '/contact-me/',
-      '/dmca/',
-      '/schedule/',
-      '/ongoing/',
-      '/completed/',
-      '/dropped/',
-      '/bl/',
+    const [pagesRes, mediaRes] = await Promise.all([
+      fetchApi(`${this.site}/wp-json/wp/v2/pages?per_page=100&_fields=id,link,title,featured_media`),
+      fetchApi(`${this.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url`),
     ]);
 
+    const pages: WPPage[] = await pagesRes.json();
+    const media: WPMedia[] = await mediaRes.json();
+
+    const mediaMap = new Map<number, string>();
+    for (const item of media) {
+      const cleaned = this.cleanCover(item.source_url);
+      if (cleaned) mediaMap.set(item.id, cleaned);
+    }
+
     const novels: Plugin.NovelItem[] = [];
-    const seen = new Set<string>();
+    for (const page of pages) {
+      const cover = page.featured_media ? mediaMap.get(page.featured_media) : undefined;
+      if (!cover) continue;
 
-    $('a[href]').each((_, el) => {
-      const href = $(el).attr('href');
-      if (!href || !href.startsWith(this.site)) return;
+      const path = this.novelPath(page.link);
+      if (!path) continue;
 
-      const path = this.novelPath(href);
-      if (!path || seen.has(path) || ignored.has(path.toLowerCase())) return;
+      const name = parseHTML(page.title.rendered).text().trim();
+      if (!name) continue;
 
-      // Skip chapter links (/2025/..., /2026/...), categories, tags, pagination, feeds, and wp-content
-      if (
-        /^\/(20\d{2}|category|tag|page|author|feed|wp-content|wp-admin|wp-json)\b/i.test(
-          path,
-        )
-      ) {
-        return;
-      }
-
-      if (path.includes('#') || path.includes('?')) return;
-
-      const name = $(el).attr('title') || $(el).text().trim();
-      if (!name || name.length < 3) return;
-
-      seen.add(path);
-      novels.push({ name, path });
-    });
-
-    if (novels.length === 0) {
-      throw new Error(
-        `0 novels found (Title: "${$('title').text().trim()}"). Open WebView (globe icon) on this plugin, wait 5 seconds, then pull to refresh.`,
-      );
+      novels.push({
+        name,
+        path,
+        cover,
+      });
     }
 
     return novels;
   }
 
-  async searchNovels(
-    searchTerm: string,
-    pageNo: number,
-  ): Promise<Plugin.NovelItem[]> {
+  async searchNovels(searchTerm: string, pageNo: number): Promise<Plugin.NovelItem[]> {
     if (pageNo > 1) return [];
     const query = searchTerm.toLowerCase();
     return (await this.popularNovels(1)).filter(novel =>
@@ -98,9 +82,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
-    const body = await fetchApi(this.site + novelPath, {
-      headers: this.headers,
-    }).then(res => res.text());
+    const body = await fetchApi(this.site + novelPath).then(res => res.text());
     const loadedCheerio = parseHTML(body);
 
     const novel: Plugin.SourceNovel = {
@@ -110,9 +92,7 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
     };
 
     novel.cover = this.cleanCover(
-      loadedCheerio('figure.wp-block-post-featured-image img')
-        .first()
-        .attr('src'),
+      loadedCheerio('figure.wp-block-post-featured-image img').first().attr('src'),
     );
 
     const descriptionLabel = loadedCheerio('div.entry-content p').first();
@@ -145,9 +125,9 @@ class PenAndPaperTranslations implements Plugin.PluginBase {
   }
 
   async parseChapter(chapterPath: string): Promise<string> {
-    const body = await fetchApi(this.site + chapterPath, {
-      headers: this.headers,
-    }).then(res => res.text());
+    const body = await fetchApi(this.site + chapterPath).then(res =>
+      res.text(),
+    );
     const loadedCheerio = parseHTML(body);
     loadedCheerio('.sharedaddy, script, style').remove();
 
